@@ -30,6 +30,9 @@ All notable changes to flypi are documented here. The format follows
   command publishes what is still arriving so the reason reaches the error message.
 - Discard incomplete status text when a chunk is missing or a new message reuses its ID.
 - Close the connection when a message listener calls `Drone.close()`.
+- Take the attitude from the autopilot only: a gimbal or camera sending its own `ATTITUDE`
+  on the same system no longer replaces the vehicle's roll, pitch and yaw in
+  `telemetry.attitude`.
 - Windows: UDP `ConnectionResetError` no longer breaks `connect()` or the link thread.
 
 ## [0.2.0] - 2026-11-28
