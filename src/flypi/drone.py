@@ -709,7 +709,8 @@ class Drone:
                 return
             self._closed = True
             self._cond.notify_all()
-        self._thread.join(timeout=2.0)
+        if threading.current_thread() is not self._thread:
+            self._thread.join(timeout=2.0)
         try:
             self._link.close()
         except Exception:  # pragma: no cover - best effort on shutdown

@@ -24,6 +24,7 @@ All notable changes to flypi are documented here. The format follows
 
 ### Fixed
 - Discard incomplete status text when a chunk is missing or a new message reuses its ID.
+- Close the connection when a message listener calls `Drone.close()`.
 - Windows: UDP `ConnectionResetError` no longer breaks `connect()` or the link thread.
 
 ## [0.2.0] - 2026-11-28

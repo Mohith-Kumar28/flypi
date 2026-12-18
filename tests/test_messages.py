@@ -30,6 +30,22 @@ def test_on_message_receives_custom_messages_and_remove_stops_delivery(fly):
     assert received == [245]
 
 
+def test_close_from_message_listener_closes_link(fly):
+    drone, vehicle = fly()
+    closed = threading.Event()
+
+    def close_link(msg):
+        drone.close()
+        closed.set()
+
+    drone.on_message("DISTANCE_SENSOR", close_link)
+    vehicle.send_distance_sensor(245)
+    assert closed.wait(timeout=3.0)
+    drone._thread.join(timeout=1.0)
+    assert not drone._thread.is_alive()
+    assert drone._link.port.fileno() == -1
+
+
 def test_on_message_wildcard_receives_all_vehicle_messages_and_ignores_other_systems(fly):
     drone, vehicle = fly(extra_heartbeats=True)
     types: set[str] = set()
