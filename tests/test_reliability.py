@@ -171,6 +171,74 @@ def test_older_prearm_reasons_are_attached_to_a_refused_arm(fly, monkeypatch):
         drone.arm()
 
 
+def test_full_length_last_chunk_is_not_lost(fly):
+    # A text whose length is a multiple of 50 ends on a full chunk, so the next
+    # id from the same component is what shows that it is finished.
+    drone, _ = fly()
+    text = "A" * 100
+    with drone._cond:
+        drone._handle_statustext(SimpleNamespace(text=text[:50], id=7, chunk_seq=0))
+        drone._handle_statustext(SimpleNamespace(text=text[50:], id=7, chunk_seq=1))
+        assert drone.status_messages == []  # could still be continued
+        drone._handle_statustext(SimpleNamespace(text="PreArm: GPS", id=8, chunk_seq=0))
+        assert drone.status_messages == [text, "PreArm: GPS"]
+
+
+def test_another_component_does_not_end_a_pending_text(fly):
+    # A gimbal or companion computer sends STATUSTEXT with its own ids, which
+    # must not cut the autopilot's text short.
+    drone, _ = fly()
+    text = "PreArm: " + "x" * 42
+
+    def autopilot() -> int:
+        return 1
+
+    def gimbal() -> int:
+        return 2
+
+    with drone._cond:
+        drone._handle_statustext(
+            SimpleNamespace(text=text, id=7, chunk_seq=0, get_srcComponent=autopilot)
+        )
+        drone._handle_statustext(
+            SimpleNamespace(text="gimbal ready", id=9, chunk_seq=0, get_srcComponent=gimbal)
+        )
+        assert drone.status_messages == ["gimbal ready"]
+        drone._handle_statustext(
+            SimpleNamespace(text=" check failed", id=7, chunk_seq=1, get_srcComponent=autopilot)
+        )
+        assert drone.status_messages == ["gimbal ready", text + " check failed"]
+
+
+def test_full_length_last_chunk_is_published_after_a_quiet_period(fly, monkeypatch):
+    # Nothing follows an exact-50 text, so the quiet period has to publish it.
+    monkeypatch.setattr(drone_module, "_STATUSTEXT_QUIET", 0.05)
+    drone, _ = fly()
+    text = "PreArm: " + "x" * 42
+    with drone._cond:
+        drone._handle_statustext(SimpleNamespace(text=text, id=7, chunk_seq=0))
+        assert drone.status_messages == []  # could still be continued
+    time.sleep(0.1)
+    assert drone.status_messages == [text]
+
+
+def test_exact_hundred_char_prearm_reason_is_in_the_rejection(fly):
+    # The reason arrives in two full chunks just before the arm is refused, so
+    # the rejection has to publish it even though it is younger than the quiet
+    # period, and it has to keep the time the last chunk arrived.
+    drone, vehicle = fly()
+    reason = "PreArm: " + "x" * 92
+    assert len(reason) == 100
+    with drone._cond:
+        drone._handle_statustext(SimpleNamespace(text=reason[:50], id=7, chunk_seq=0))
+        drone._handle_statustext(SimpleNamespace(text=reason[50:], id=7, chunk_seq=1))
+        assert drone.status_messages == []
+    vehicle.prearm_ok = False
+    with pytest.raises(flypi.CommandRejected) as excinfo:
+        drone.arm()
+    assert reason in excinfo.value.status_messages
+
+
 def test_chunked_statustext_is_reassembled(fly):
     drone, _ = fly()
     first = "PreArm: " + "x" * 42  # exactly one full 50-char chunk
@@ -197,6 +265,17 @@ def test_statustext_ignores_a_duplicate_chunk(fly):
         for seq in (0, 1, 1, 2):
             drone._handle_statustext(SimpleNamespace(text=parts[seq], id=7, chunk_seq=seq))
     assert drone.status_messages == ["".join(parts)]
+
+
+def test_statustext_whose_first_chunk_was_lost_is_dropped(fly):
+    drone, _ = fly()
+    with drone._cond:
+        # The first chunk never arrived, over a lossy link or because the
+        # connection was made mid-text: a chunk_seq=1 with nothing pending is
+        # not the start of a text, and must not raise on the way out.
+        drone._handle_statustext(SimpleNamespace(text="b" * 50, id=7, chunk_seq=1))
+        drone._handle_statustext(SimpleNamespace(text="end", id=7, chunk_seq=2))
+    assert drone.status_messages == []
 
 
 def test_statustext_does_not_log_a_message_with_a_missing_chunk(fly):
